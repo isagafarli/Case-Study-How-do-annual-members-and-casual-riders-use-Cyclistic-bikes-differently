@@ -1,0 +1,557 @@
+---
+title: 'Case Study:  How do annual members and casual riders use Cyclistic bikes differently?'
+author: "Isa Gafarli"
+date: "21/08/2025"
+output:
+  html_document:
+    toc: yes
+    theme: flatly
+    highlight: tango
+    code_folding: hide
+    df_print: paged
+  pdf_document:
+    toc: yes
+  word_document:
+    toc: yes
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+    echo = TRUE,
+    message = FALSE,
+    warning = FALSE
+    )
+```
+
+# A clear statement of the business task
+
+The business task is __to analyze Cyclistic’s historical trip data in order to identify the differences in how annual members and casual riders use the bike-share system.__ These insights will guide marketing strategies to convert casual riders into annual members, thereby increasing profitability and ensuring long-term growth.
+
+
+## Meaning of Project
+
+Cyclistic is a bike-sharing company in Chicago. They make money in two ways:
+
+__Casual riders ->__ people who buy single-ride or day passes.
+
+__Annual members ->__ people who pay for a yearly membership.
+
+The finance team discovered that __annual members are much more profitable than casual riders.__
+So, the marketing director (Lily Moreno) wants to convert more casual riders into annual members, instead of just trying to find brand new customers.
+
+To do that, the marketing team first needs to understand:
+__-> How do casual riders behave differently from annual members when they use the bikes?__
+
+If we know these differences, we can design a marketing strategy that directly appeals to casual riders’ habits and convinces them to switch.
+
+# A description of all data sources used
+
+For this case study, the analysis uses Cyclistic’s historical trip data (12 months of data).
+
+__Source:__ Publicly available Divvy bike-share data.
+
+__Coverage:__ The most recent 12 months of trip data.
+
+__Data Format:__ CSV files, one for each month.
+
+__Content:__ Each dataset contains information about every bike trip taken, including:
+
+__ride_id ->__ Unique identifier for each ride
+
+__rideable_type ->__ Type of bike (classic, docked, or electric)
+
+__started_at ->__ Date and time trip started
+
+__ended_at ->__ Date and time trip ended
+
+__start_station_name / start_station_id ->__ Where trip started
+
+__end_station_name / end_station_id ->__ Where trip ended
+
+__start_lat, start_lng, end_lat, end_lng ->__ Trip start and end coordinates
+
+__member_casual ->__ Type of rider (casual vs. annual member)
+
+__Size & Quality:__ Each monthly file contains hundreds of thousands of rows, together adding up to millions of rides across the year. The data is detailed and robust, but may include:
+
+__Missing station names/IDs__
+
+__Incomplete trips__
+
+__Extreme outliers in ride length (e.g., very short or very long rides)__
+
+# Data Cleaning & Manipulation
+## Import Datasets and Combine them
+
+In this part, All 12 monthly CSV files were imported and consolidated into a single dataset, enabling analysis across the entire year.
+
+```{r}
+
+library(tidyverse)   # includes dplyr, ggplot2, readr, etc.
+library(lubridate)   # for working with dates and times
+library(janitor)
+
+```
+
+
+```{r, echo=FALSE}
+
+
+files <- files <- list.files("C:/Users/User/Desktop/Cycles/", pattern = "*.csv", full.names = TRUE)
+
+bike_data <- files %>%
+  map_df(~ read_csv(.x) %>% clean_names())   # janitor::clean_names makes column names consistent
+
+# Check the structure of the combined dataset
+glimpse(bike_data)
+
+
+
+
+```
+## Feature Engineering
+
+In this step, the dataset was enriched with several new variables to support deeper analysis. __The started_at and ended_at columns were converted into proper date-time objects, and the ride_length (in minutes) was calculated as the time difference between them.__ From the start time, the day_of_week and month were extracted to study weekly and seasonal trends. A time_of_day variable was created to classify each trip into Morning, Afternoon, Evening, or Night, making it easier to detect daily usage patterns. __In addition, rides were grouped into hour_bin intervals of three hours (e.g., 06:00–08:59, 09:00–11:59), allowing for more detailed time-of-day analysis.__ Finally, a new route variable was created by combining start and end station names, enabling the identification of the most common travel flows between stations.
+
+
+```{r, echo=FALSE}
+
+library(lubridate)
+library(dplyr)
+
+bike_data <- bike_data %>% 
+  mutate(
+    started_at = ymd_hms(started_at),
+    ended_at   = ymd_hms(ended_at),
+    
+    ride_length = as.numeric(difftime(ended_at, started_at, units = "mins")),
+    
+    day_of_week = wday(started_at, label = TRUE, abbr = FALSE), # Monday, Tuesday, etc.
+    month       = month(started_at, label = TRUE, abbr = FALSE),
+    
+    time_of_day = case_when(
+      hour(started_at) >= 5  & hour(started_at) < 12 ~ "Morning",
+      hour(started_at) >= 12 & hour(started_at) < 17 ~ "Afternoon",
+      hour(started_at) >= 17 & hour(started_at) < 21 ~ "Evening",
+      TRUE ~ "Night"
+    ),
+    
+    # Bin hours into 3-hour intervals
+    hour_bin = case_when(
+      hour(started_at) >= 0  & hour(started_at) < 3  ~ "00:00 - 02:59",
+      hour(started_at) >= 3  & hour(started_at) < 6  ~ "03:00 - 05:59",
+      hour(started_at) >= 6  & hour(started_at) < 9  ~ "06:00 - 08:59",
+      hour(started_at) >= 9  & hour(started_at) < 12 ~ "09:00 - 11:59",
+      hour(started_at) >= 12 & hour(started_at) < 15 ~ "12:00 - 14:59",
+      hour(started_at) >= 15 & hour(started_at) < 18 ~ "15:00 - 17:59",
+      hour(started_at) >= 18 & hour(started_at) < 21 ~ "18:00 - 20:59",
+      hour(started_at) >= 21 & hour(started_at) < 24 ~ "21:00 - 23:59"
+    ),
+    
+    route = paste(start_station_name, "-", end_station_name)
+  )
+
+glimpse(bike_data)
+
+
+```
+
+
+## Cleaning
+
+Duplicate entries were removed to ensure that each ride was counted only once. Records with missing values in essential fields such as start time, end time, or rider type were excluded to maintain data integrity. Additionally, trips with unrealistic durations, including those shorter than one minute or longer than 24 hours, were filtered out. These cleaning steps help eliminate noise and anomalies in the dataset, ensuring that the analysis is based on accurate and reliable information. As a result, the dataset is now more consistent and better suited for meaningful insights.
+
+```{r, echo=FALSE}
+
+bike_data <- bike_data %>%
+  distinct()
+
+bike_data <- bike_data %>%
+  filter(!is.na(started_at) & !is.na(ended_at) & !is.na(member_casual))
+
+bike_data <- bike_data %>%
+  filter(ride_length >= 1, ride_length <= 1440)
+
+bike_data <- bike_data %>%
+  mutate(day_of_week = str_replace_all(day_of_week, "\\?", "e"),
+         day_of_week = str_replace_all(day_of_week, "\\\\", ""))
+
+
+bike_data <- bike_data %>%
+  mutate(day_of_week = case_when(
+    day_of_week == "bazar ertesi"    ~ "Monday",
+    day_of_week == "çerşenbe axşamı" ~ "Tuesday",
+    day_of_week == "çerşenbe"        ~ "Wednesday",
+    day_of_week == "cüme axşamı"     ~ "Thursday",
+    day_of_week == "cüme"            ~ "Friday",
+    day_of_week == "şenbe"           ~ "Saturday",
+    day_of_week == "bazar"           ~ "Sunday",
+    TRUE                             ~ day_of_week   # keep as-is if no match
+  ))
+
+
+bike_data <- bike_data %>% mutate(weekend = if_else(day_of_week %in% c("Saturday", "Sunday"), "Weekend", "Weekday"),
+)
+
+glimpse(bike_data)
+
+```
+
+
+# Analysis and Visualizations and key findings
+
+Casual riders took about __2 million rides, while members took around 3.5 million rides__, meaning members use the service more often. On average, casual riders spend about 20 minutes on a trip, while members spend only about 12 minutes. This shows that casual users usually __take longer trips, often for leisure or free time.__ In contrast, members take shorter trips more often, which suggests they use the bikes for daily and frequent travel, like commuting.
+
+```{r, echo=FALSE}
+bike_data %>%
+  group_by(member_casual) %>%
+  summarise(avg_ride_length = mean(ride_length, na.rm = TRUE),
+            median_ride_length = median(ride_length, na.rm = TRUE),
+            total_rides = n())
+
+```
+
+Members always take more rides than casual users on every day of the week. However, casual riders have longer average trip times, especially on weekends where rides last around 23 minutes compared to members’ 13 minutes. During weekdays, member trips stay short and stable (about 11–12 minutes), while casual trips range from 17–20 minutes. Casual riders peak on Saturday and Sunday, which suggests they use bikes mostly for leisure and free time. Members show steady, high usage throughout the week, showing they use bikes frequently for daily travel or commuting.
+
+
+
+```{r, echo=FALSE}
+
+
+bike_data$day_of_week <- factor(
+  bike_data$day_of_week,
+  levels = c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
+  ordered = TRUE
+)
+
+
+bike_data %>%
+  group_by(member_casual, day_of_week) %>%
+  summarise(total_rides = n(),
+            avg_ride_length = mean(ride_length, na.rm = TRUE)) %>%
+  arrange(day_of_week)
+```
+
+```{r, echo = FALSE}
+bike_data <- bike_data %>%
+  mutate(
+    season = case_when(
+      month(started_at) %in% c(12, 1, 2)  ~ "Winter",
+      month(started_at) %in% c(3, 4, 5)   ~ "Spring",
+      month(started_at) %in% c(6, 7, 8)   ~ "Summer",
+      month(started_at) %in% c(9, 10, 11) ~ "Autumn"
+    )
+  )
+
+```
+
+
+This table shows clear seasonal differences between casual riders and members. Casual riders take far fewer trips overall but have much longer average ride lengths, especially in summer __(22 minutes)__ compared to winter __(13 minutes)__. Annual members, on the other hand, ride more frequently across all seasons, with the highest volumes in summer (1.2M rides), but their trips remain shorter (10–13 minutes). Winter usage drops significantly for both groups, but members still maintain steady activity, while casuals nearly disappear. __This shows that casual riders mainly use the service for fun or leisure, while members use it regularly for commuting__
+
+```{r, echo=FALSE}
+
+
+bike_data %>%
+  group_by(member_casual, season) %>%
+  summarise(total_rides = n(),
+            avg_ride_length = mean(ride_length, na.rm = TRUE)) %>%
+  arrange(season)
+
+
+
+```
+
+
+## Analysis - Rides by Weekday
+
+
+The weekday vs. weekend split is very clear in this chart. Annual members dominate __on weekdays__, especially __Tuesday–Thursday__, reflecting commuting and work-related trips. Casual riders ride much less during the workweek but increase sharply on weekends, peaking on Saturday. By contrast, member usage declines slightly on weekends, but still remains high, showing regular year-round reliance. Overall, __this shows that members are habitual riders, while casuals are mostly leisure or weekend riders__
+
+
+```{r, echo=FALSE}
+library(ggplot2)
+library(plotly)
+library(scales)
+
+
+
+
+rides_weekday <- bike_data %>%
+  group_by(member_casual, day_of_week) %>%
+  summarise(total_rides = n(), .groups = "drop")
+
+p1 <- ggplot(rides_weekday, aes(x = day_of_week, y = total_rides, fill = member_casual)) +
+  geom_col(position = "dodge") +
+  labs(title = "Rides by Day of Week", x = "Day of Week", y = "Number of Rides") +
+  scale_y_continuous(labels = label_number(scale = 1e-3, suffix = "k")) +
+  theme(
+    axis.text.x = element_text(angle = 90, vjust = 0, hjust = 1)  # rotate weekdays
+  )+
+  theme_minimal()
+
+ggplotly(p1)
+
+```
+
+
+## Analysis - Rides by Time of day
+
+
+The chart shows clear differences in ride timing between casual riders and annual members. Members have the highest ride volumes in the morning and afternoon, which matches typical commuting patterns. Casual riders, however, are more concentrated in the afternoon and evening, suggesting leisure and social usage. Both groups show very low activity at night, but members almost disappear in this period while casuals still contribute some rides. Overall, this indicates that members are commute-oriented, while casual riders favor leisure times of day.
+
+
+```{r, echo=FALSE}
+rides_time <- bike_data %>%
+  group_by(member_casual, time_of_day) %>%
+  summarise(total_rides = n(), .groups = "drop")
+
+p2 <- ggplot(rides_time, aes(x = time_of_day, y = total_rides, fill = member_casual)) +
+  geom_col(position = "dodge") +
+  labs(title = "Rides by Time of Day", x = "Time of Day", y = "Number of Rides") +
+  scale_y_continuous(labels = comma) +
+  theme_minimal()
+
+ggplotly(p2)
+```
+
+## Analysis - Monthly Average Total Rides
+
+
+
+This chart highlights strong seasonal trends in Cyclistic bike usage. Both casual riders and members peak during the summer months __(June–September)__, with members consistently taking more rides overall. __Casual ridership rises sharply in summer, more than tripling compared to winter months, showing their heavy reliance on good weather and leisure activity.__ Members, while also peaking in summer, maintain relatively steady use throughout the year, with meaningful ridership even in colder months. This pattern supports idea that casual riders are seasonal and tourism-driven, while members are regular, year-round users.
+
+
+
+
+```{r, echo=FALSE}
+
+rides_month <- bike_data %>%
+  group_by(member_casual, month) %>%
+  summarise(total_rides = n(), .groups = "drop")
+
+p3 <- ggplot(rides_month, aes(x = month, y = total_rides, color = member_casual, group = member_casual)) +
+  geom_line(size = 1.2) +
+  geom_point(size = 2) +
+  labs(title = "Monthly Rides (Aug 2024 – Jul 2025)", x = "Month", y = "Number of Rides") +
+  scale_y_continuous(labels = comma) +
+  theme_minimal()
+
+ggplotly(p3) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+
+
+```
+
+## Analysis - Monthly Average Ride Length (Min)
+
+
+
+The chart shows that casual riders consistently take longer trips than members across all months. Casual ride lengths peak in the summer months (June–August), averaging over 20 minutes per trip, which highlights leisure and tourist behavior. Members have much shorter rides overall, staying around 11–13 minutes, with only small seasonal changes. Both groups see slightly shorter ride times in the winter, but the drop is much sharper for casual riders. This confirms that casuals are more seasonal, leisure-oriented users, while members are consistent, practical riders throughout the year.
+
+
+```{r, echo=FALSE}
+
+rides_month <- bike_data %>%
+  group_by(member_casual, month) %>%
+  summarise(total_rides = mean(ride_length), .groups = "drop")
+
+p3 <- ggplot(rides_month, aes(x = month, y = total_rides, color = member_casual, group = member_casual)) +
+  geom_line(size = 1.2) +
+  geom_point(size = 2) +
+  labs(title = "Monthly Average Ride Length (min) (Aug 2024 – Jul 2025)", x = "Month", y = "Average Ride Length (min)") +
+  #scale_y_continuous(labels = comma) +
+  theme_minimal()
+
+ggplotly(p3)+theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+```
+
+
+
+## Analysis - Rides by Rideable Typ
+
+
+The chart shows that electric bikes are the most popular choice for both casual riders and members. Members use electric bikes much more often than casual riders, with over 2 million trips. Classic bikes are the second most used, and here the difference between members and casuals is smaller. Electric scooters are used very little overall, but casual riders use them slightly more than members. __For marketing, highlighting the speed and convenience of electric bikes and scooters could encourage casual riders to ride more often and consider becoming members.__
+
+```{r, echo=FALSE}
+
+rides_type <- bike_data %>%
+  group_by(member_casual, rideable_type) %>%
+  summarise(total_rides = n(), .groups = "drop")
+
+p2 <- ggplot(rides_type, aes(x = rideable_type, y = total_rides, fill = member_casual)) +
+  geom_col(position = "dodge") +
+  labs(title = "Rides by Rideable Type", x = "Ride Type", y = "Number of Rides") +
+  scale_y_continuous(labels = comma) +
+  theme_minimal()
+
+ggplotly(p2)
+
+```
+
+
+## Analysis - Average Rides Length by Rideable Type (min)
+
+Casual riders take longer trips than members for every ride type. The difference is largest for classic bikes, where casual trips are much longer than member trips. For electric bikes and scooters, casual riders still take longer rides, but the gap is smaller. This suggests casual riders use bikes more for leisure while members focus on shorter, practical trips.
+
+```{r, echo=FALSE}
+
+rides_type <- bike_data %>%
+  group_by(member_casual, rideable_type) %>%
+  summarise(total_rides = mean(ride_length), .groups = "drop")
+
+p2 <- ggplot(rides_type, aes(x = rideable_type, y = total_rides, fill = member_casual)) +
+  geom_col(position = "dodge") +
+  labs(title = "Average Rides Length by Rideable Type (min)", x = "Ride Type", y = "Average Ride Length (min)") +
+  scale_y_continuous(labels = comma) +
+  theme_minimal()
+
+ggplotly(p2)
+
+```
+
+Members ride the most during morning (7–9 AM) and afternoon/evening (4–6 PM) peaks, which matches commuting patterns. Casual riders ride more often in the afternoon and evening, showing a focus on leisure or sightseeing rather than work commutes. Both groups have low usage at night, though casuals keep some activity later into the evening. __Overall, this confirms members are commuters, while casuals are afternoon and evening riders.__
+
+## Analysis  - Total Rides by Hours Range
+
+
+```{r, echo=FALSE}
+rides_type <- bike_data %>%
+  group_by(member_casual, hour_bin) %>%
+  summarise(total_rides =n(), .groups = "drop")
+
+p2 <- ggplot(rides_type, aes(x = hour_bin, y = total_rides, fill = member_casual)) +
+  geom_col(position = "dodge") +
+  labs(title = "Total Rides by Hours Range", x = "Ride Type", y = "Total Rides") +
+  scale_y_continuous(labels = comma) +
+  theme_minimal()
+
+ggplotly(p2) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+```
+
+## Analysis- Top 10 Start Stations: Members vs Casuals
+
+The chart shows that casual riders dominate usage at Chicago’s major tourist and leisure hubs such as Streeter Dr & Grand Ave, DuSable Lake Shore Dr & Monroe St, and Millennium Park. Members are present at these stations but in much smaller numbers, confirming that they rely less on tourist-heavy spots. This highlights a clear divide: casuals ride for leisure and sightseeing, while members use the system more for commuting elsewhere. __For Cyclistic, these top casual stations represent ideal locations to promote memberships through targeted ads, discounts, or app notifications.__
+
+
+```{r, echo=FALSE}
+# Summarise data
+top_stations <- bike_data %>%
+  filter(!is.na(start_station_name)) %>%   # remove NA stations
+  group_by(start_station_name, member_casual) %>%
+  summarise(total_ride = n(), .groups = "drop")
+
+# Find top 10 stations for casuals
+casual_top10 <- top_stations %>%
+  filter(member_casual == "casual") %>%
+  slice_max(order_by = total_ride, n = 10) %>%
+  pull(start_station_name)
+
+# Keep only these stations, but for both member types
+stations_compare <- top_stations %>%
+  filter(start_station_name %in% casual_top10)
+
+# Plot
+plot_compare <- ggplot(stations_compare,
+                       aes(x = reorder(start_station_name, total_ride),
+                           y = total_ride, fill = member_casual)) +
+  geom_col(position = "dodge") +
+  coord_flip() +
+  labs(title = "Top 10 Casual Start Stations (Compared with Members)",
+       x = "Start Station", y = "Total Rides") +
+  theme_minimal() +
+  scale_y_continuous(labels = label_number(scale = 1e-3, suffix = "k"))
+
+# Convert to interactive
+ggplotly(plot_compare, tooltip = c("x", "y", "fill"))
+
+
+
+
+```
+## Map Visual - Optional
+
+The map shows that casual riders mainly start their trips near __Chicago’s tourist and leisure areas, such as Navy Pier, Millennium Park, and the lakefront, reflecting their focus on sightseeing and seasonal use. In contrast, annual members start more rides near transit hubs and business districts, like Clinton & Washington or Canal & Madison, highlighting commuter behavior.__ This geographic split confirms that casual riders are leisure-oriented, while members use the service for daily transportation. 
+
+
+```{r, echo=FALSE}
+
+library(dplyr)
+library(leaflet)
+
+# Summarise rides per station by rider type
+station_usage <- bike_data %>%
+  filter(!is.na(start_station_name), !is.na(start_lat), !is.na(start_lng)) %>%
+  group_by(start_station_name, start_lat, start_lng, member_casual) %>%
+  summarise(total_rides = n(), .groups = "drop")
+
+# Top 10 casual stations
+casual_top10 <- station_usage %>%
+  filter(member_casual == "casual") %>%
+  slice_max(order_by = total_rides, n = 10)
+
+# Top 10 member stations
+member_top10 <- station_usage %>%
+  filter(member_casual == "member") %>%
+  slice_max(order_by = total_rides, n = 10)
+
+# Combine
+top10_all <- bind_rows(casual_top10, member_top10)
+
+# Interactive map (fixed circle size)
+leaflet(top10_all) %>%
+  addTiles() %>%
+  addCircleMarkers(
+    lng = ~start_lng,
+    lat = ~start_lat,
+    radius = 6,   # fixed small circle size
+    color = ~ifelse(member_casual == "member", "blue", "red"),
+    stroke = TRUE,
+    weight = 1,
+    fillOpacity = 0.7,
+    popup = ~paste0(
+      "<b>Station:</b> ", start_station_name,
+      "<br><b>Rider Type:</b> ", member_casual,
+      "<br><b>Total Rides:</b> ", format(total_rides, big.mark = ",")
+    )
+  ) %>%
+  addLegend("bottomright",
+            colors = c("blue", "red"),
+            labels = c("Member Top 10", "Casual Top 10"),
+            title = "Top 10 Stations")
+
+
+
+
+```
+
+
+
+# Three Recommendations
+
+## First Recommendation - Offer memberships to leisure riders in summer and tourist areas
+
+
+Casual riders take long trips, mostly in summer and from tourist spots. Cyclistic can advertise seasonal or weekend membership deals at stations near popular attractions to encourage them to join.
+At the most-used casual stations near tourist spots (e.g., Navy Pier, Millennium Park), Cyclistic can display posters or send app notifications
+
+
+## Second Recommendation - Show frequent casual riders how much they can save
+
+Many casual riders ride long enough that memberships would save them money. Send them personalized emails or app notifications showing how much cheaper a membership would be compared to buying single passes.
+
+For example, A rider who has taken 10+ casual trips in a month could get an in-app message or email
+
+
+## Third Recommendation - Promote e-bikes as a fast option for commuting
+
+Annual members often use e-bikes to get to work, but casual riders mostly use them for leisure or sightseeing. Cyclistic can encourage casual riders to think of e-bikes as a fast and practical way to commute every day.
+
+For example, at busy downtown stations, Cyclistic could show ads or send app messages like
+
+
+
+
+
+
